@@ -57,9 +57,8 @@ class List(RecordList):
         for hit in self.items:
             # Project the hit
             hit_dict = hit.dump()
-            hit_record = AttrDict(hit_dict)
             projection = self._schema.dump(
-                hit_record,
+                hit_dict,
                 context=dict(identity=self._identity, record=hit),
             )
             if self._links_item_tpl:

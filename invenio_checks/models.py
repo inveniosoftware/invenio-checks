@@ -9,6 +9,7 @@ import uuid
 
 from invenio_communities.communities.records.models import CommunityMetadata
 from invenio_db import db
+from invenio_records_resources.records import ColumnDumpMixin
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import validates
 from sqlalchemy_utils.types import ChoiceType, JSONType, UUIDType
@@ -80,7 +81,7 @@ class CheckRunStatus(enum.Enum):
     ERROR = "E"
 
 
-class CheckRun(db.Model, db.Timestamp):
+class CheckRun(db.Model, db.Timestamp, ColumnDumpMixin):
     """Check run state."""
 
     __tablename__ = "checks_run"
