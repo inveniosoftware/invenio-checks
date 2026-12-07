@@ -11,3 +11,6 @@ CHECKS_SUBCOMMUNITY_ENABLED = False
 
 CHECKS_RUN_STALE_AFTER = timedelta(seconds=900)
 """How long a PENDING or RUNNING check run may sit before it is failed."""
+
+CHECKS_PENDING_MAX_RETRIES = 20
+"""Max number of times a check run may raise ``CheckPending`` before it is failed."""

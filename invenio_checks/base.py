@@ -9,6 +9,16 @@ from invenio_base.utils import entry_points
 from invenio_communities.proxies import current_communities
 
 
+class CheckPending(Exception):
+    """Raised by ``Check.run()`` when it is still waiting on an external process."""
+
+    def __init__(self, state, retry_after=10):
+        """Constructor."""
+        self.state = state
+        self.retry_after = retry_after
+        super().__init__(f"Check pending, retrying in {retry_after}s")
+
+
 @dataclass
 class CheckResult:
     """Result of running a check."""
@@ -56,7 +66,9 @@ class Check:
         """Validate the configuration for this check."""
         raise NotImplementedError()
 
-    def run(self, record, config, **kwargs) -> tuple[CheckResult, dict[str, Any]]:
+    def run(
+        self, record, config, state=None, **kwargs
+    ) -> tuple[CheckResult, dict[str, Any]]:
         """Run the check on a record with the given configuration."""
         raise NotImplementedError()
 
