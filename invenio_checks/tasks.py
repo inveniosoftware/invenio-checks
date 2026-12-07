@@ -19,6 +19,8 @@ from sqlalchemy import and_, or_
 from .base import CheckPending
 from .models import CheckRun, CheckRunStatus
 
+CHECK_ASYNC_ERROR_RETRIES = 3
+
 
 def _fail_check_run(check_run_id, started, error_message):
     """Mark a check run as failed."""
@@ -46,7 +48,7 @@ def _fail_check_run(check_run_id, started, error_message):
         )
 
 
-@shared_task(bind=True, max_retries=3, soft_time_limit=120, time_limit=180)
+@shared_task(bind=True, max_retries=25, soft_time_limit=120, time_limit=180)
 def run_check_async(self, check_run_id):
     """Celery task to run a check asynchronously."""
     from .api import ChecksAPI
@@ -130,9 +132,7 @@ def run_check_async(self, check_run_id):
                     synchronize_session=False,
                 )
                 db.session.commit()
-            raise self.retry(
-                exc=e, countdown=e.retry_after, max_retries=max_pending_retries
-            )
+            raise self.retry(exc=e, countdown=e.retry_after)
 
         current_app.logger.info(
             "Check run exceeded CHECKS_PENDING_MAX_RETRIES, failing",
@@ -157,9 +157,13 @@ def run_check_async(self, check_run_id):
             },
         )
 
-        if self.request.retries < self.max_retries:
+        pending_retries_so_far = (check_run.state if check_run else {}).get(
+            "_pending_retries", 0
+        )
+        error_retries = self.request.retries - pending_retries_so_far
+        if error_retries < CHECK_ASYNC_ERROR_RETRIES:
             # Retry after 10s, 20s, then 30s.
-            raise self.retry(exc=e, countdown=(self.request.retries + 1) * 10)
+            raise self.retry(exc=e, countdown=(error_retries + 1) * 10)
 
         _fail_check_run(check_run_id, started, error_message)
         return None
