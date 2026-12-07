@@ -16,7 +16,34 @@ from invenio_db import db
 from invenio_records_resources.services.uow import UnitOfWork
 from sqlalchemy import and_, or_
 
+from .base import CheckPending
 from .models import CheckRun, CheckRunStatus
+
+
+def _fail_check_run(check_run_id, started, error_message):
+    """Mark a check run as failed."""
+    try:
+        db.session.rollback()
+        # Fail the run only while `start_time` is unchanged. Clearing `state`
+        # makes the next save run the check again.
+        if started is not None:
+            db.session.query(CheckRun).filter(
+                CheckRun.id == check_run_id,
+                CheckRun.start_time == started,
+            ).update(
+                {
+                    "status": CheckRunStatus.ERROR,
+                    "end_time": datetime.now(timezone.utc),
+                    "state": {"error": error_message},
+                },
+                synchronize_session=False,
+            )
+            db.session.commit()
+    except Exception:
+        current_app.logger.exception(
+            "Failed to mark check run as ERROR",
+            extra={"check_run_id": check_run_id},
+        )
 
 
 @shared_task(bind=True, max_retries=3, soft_time_limit=120, time_limit=180)
@@ -25,6 +52,7 @@ def run_check_async(self, check_run_id):
     from .api import ChecksAPI
 
     started = None
+    check_run = None
     try:
         # Set RUNNING before loading the record, so the record cannot be older than
         # this write. The status filter stops a retry from restarting a run that
@@ -77,6 +105,44 @@ def run_check_async(self, check_run_id):
 
         return str(check_run_id)
 
+    except CheckPending as e:
+        # The check is waiting on an external process. Retry based on the check's
+        # own state (e.g. a workflow id) and a separate retry countdown
+        prior_state = check_run.state if check_run is not None else {}
+        pending_retries = (prior_state or {}).get("_pending_retries", 0) + 1
+        max_pending_retries = current_app.config["CHECKS_PENDING_MAX_RETRIES"]
+
+        if pending_retries <= max_pending_retries:
+            current_app.logger.info(
+                "Check run pending on an external process, retrying",
+                extra={
+                    "check_run_id": check_run_id,
+                    "retry_after": e.retry_after,
+                    "pending_retry": pending_retries,
+                },
+            )
+            if started is not None:
+                db.session.query(CheckRun).filter(
+                    CheckRun.id == check_run_id,
+                    CheckRun.start_time == started,
+                ).update(
+                    {"state": {**e.state, "_pending_retries": pending_retries}},
+                    synchronize_session=False,
+                )
+                db.session.commit()
+            raise self.retry(
+                exc=e, countdown=e.retry_after, max_retries=max_pending_retries
+            )
+
+        current_app.logger.info(
+            "Check run exceeded CHECKS_PENDING_MAX_RETRIES, failing",
+            extra={"check_run_id": check_run_id, "pending_retry": pending_retries},
+        )
+        _fail_check_run(
+            check_run_id, started, "Check timed out waiting on an external process"
+        )
+        return None
+
     except Exception as e:
         is_timeout = isinstance(e, SoftTimeLimitExceeded)
         error_message = (
@@ -95,30 +161,7 @@ def run_check_async(self, check_run_id):
             # Retry after 10s, 20s, then 30s.
             raise self.retry(exc=e, countdown=(self.request.retries + 1) * 10)
 
-        try:
-            db.session.rollback()
-            # Fail the run only while `start_time` is unchanged. Clearing `state`
-            # makes the next save run the check again.
-            if started is not None:
-                db.session.query(CheckRun).filter(
-                    CheckRun.id == check_run_id,
-                    CheckRun.start_time == started,
-                ).update(
-                    {
-                        "status": CheckRunStatus.ERROR,
-                        "end_time": datetime.now(timezone.utc),
-                        "state": {"error": error_message},
-                    },
-                    synchronize_session=False,
-                )
-                db.session.commit()
-
-        except Exception:
-            current_app.logger.exception(
-                "Failed to mark check run as ERROR",
-                extra={"check_run_id": check_run_id},
-            )
-
+        _fail_check_run(check_run_id, started, error_message)
         return None
 
 
