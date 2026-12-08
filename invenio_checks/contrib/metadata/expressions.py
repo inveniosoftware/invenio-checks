@@ -48,7 +48,7 @@ class FieldExpression(Expression):
         try:
             value = self._get_nested_field(record, self.field_path)
             return ExpressionResult(True, self.field_path, value)
-        except (KeyError, IndexError, TypeError):
+        except KeyError, IndexError, TypeError:
             return ExpressionResult(
                 False,
                 self.field_path,
@@ -440,7 +440,7 @@ class ListExpression(Expression):
         """Evaluate the list expression."""
         try:
             list_value = self._get_nested_field(record, self.path)
-        except (KeyError, IndexError, TypeError):
+        except KeyError, IndexError, TypeError:
             return ExpressionResult(
                 False,
                 self.path,
