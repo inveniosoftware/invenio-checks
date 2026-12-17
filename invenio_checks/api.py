@@ -229,7 +229,8 @@ class ChecksAPI:
                 run_id = previous_run.id
 
             start_time = started or datetime.now(timezone.utc)
-            res, state = check_instance.run(record, config, **kwargs)
+            prev_state = previous_run.state if previous_run else {}
+            res, state = check_instance.run(record, config, state=prev_state, **kwargs)
             end_time = datetime.now(timezone.utc)
 
             if started is not None:
